@@ -32,8 +32,7 @@ abstract class WPUpdater {
 		],
 	];
 
-	private static bool $DID_CHECK_UPDATE;
-	private static $cached_update_response;
+	private static array $cached_update_response = [];
 
 	public static function run() {
 		add_action( static::get_update_cron_hook(), [static::class, 'run_scheduled_update'], 10, 2 );
@@ -289,11 +288,10 @@ abstract class WPUpdater {
 	}
 
 	private static function get_update_response() {
-		if( self::$DID_CHECK_UPDATE ) {
-			return self::$cached_update_response;
+		$cache_key = static::$LAST_UPDATE_OPTION;
+		if( array_key_exists( $cache_key, self::$cached_update_response ) ) {
+			return self::$cached_update_response[$cache_key];
 		}
-
-		self::$DID_CHECK_UPDATE = true;
 
 		$request_args = static::$request_args;
 
@@ -304,6 +302,7 @@ abstract class WPUpdater {
 			'rtl_url'		=> '',
 			'icon'			=> '',
 		];
+		$received_no_update = false;
 		
 		foreach( static::$HOSTS as $host ) {
 			$url = self::apply_variables( $host['url'] );
@@ -327,15 +326,14 @@ abstract class WPUpdater {
 			if(
 				!is_array( $response )
 				|| !array_key_exists( 'need_update', $response )
-				|| !self::to_bool( $response['need_update'] )
 			) {
 				continue;
 			}
 
 			$need_update = self::to_bool( $response['need_update'] );
 			if( !$need_update ) {
-				self::$cached_update_response = $no_update_response;
-				return self::$cached_update_response;
+				$received_no_update = true;
+				continue;
 			}
 
 			$version = isset( $response['version'] ) && is_scalar( $response['version'] )
@@ -351,14 +349,19 @@ abstract class WPUpdater {
 				continue;
 			}
 
-			self::$cached_update_response = [
+			self::$cached_update_response[$cache_key] = [
 				'need_update'	=> true,
 				'file'			=> $file,
 				'version'		=> $version,
 				'rtl_url'		=> static::validate_update_url( $response['rtl_url'] ?? '' ),
 				'icon'			=> static::validate_update_url( $response['icon'] ?? '' ),
 			];
-			return self::$cached_update_response;
+			return self::$cached_update_response[$cache_key];
+		}
+
+		if( $received_no_update ) {
+			self::$cached_update_response[$cache_key] = $no_update_response;
+			return self::$cached_update_response[$cache_key];
 		}
 
 		return null;
@@ -491,14 +494,12 @@ abstract class WPUpdater {
 
 		if( static::$TYPE == 'theme' ) {
 			$theme = wp_get_theme( get_template() );
-			$text_domain = $theme->get( 'TextDomain' );
-			$name = __( $theme->get( 'Name' ), $text_domain );
+			$text_domain = $theme->get( 'TextDomain' ) ?: '';
+			$name = __( $theme->get( 'Name' ) ?: static::$NAME, $text_domain );
 		} else {
-			$plugins = get_plugins();
-			$plugin_filepath = basename( static::$DIR ) . "/" . static::$PLUGIN_FILE;
-			$plugin = $plugins[$plugin_filepath];
-			$text_domain = $plugin['TextDomain'];
-			$name = __( $plugin['Name'], $text_domain );
+			$plugin = static::get_plugin_data();
+			$text_domain = $plugin['TextDomain'] ?? '';
+			$name = __( $plugin['Name'] ?? static::$NAME, $text_domain );
 		}
 
 		$texts = static::texts();
@@ -535,7 +536,7 @@ abstract class WPUpdater {
 		$plugin_information->name = $plugin['Name'] ?? static::$NAME;
 		$plugin_information->slug = $args->slug;
 		$plugin_information->version = $update_response['version'] ?? static::$VERSION;
-		$plugin_information->author = wp_kses_post( $plugin['Author'] ?? '' );
+		$plugin_information->author = sanitize_text_field( $plugin['Author'] ?? '' );
 		$plugin_information->homepage = esc_url_raw( $plugin['PluginURI'] ?? $changelog_url );
 		$plugin_information->download_link = static::validate_update_url( $update_response['file'] ?? '', true );
 		$plugin_information->sections = [
@@ -610,7 +611,10 @@ abstract class WPUpdater {
 	 */
 	private static function to_bool( $value ) {
 		if( is_wp_error( $value ) || is_null( $value ) ) return false;
-		$value = strtolower( $value );
+		if( is_bool( $value ) ) return $value;
+		if( !is_scalar( $value ) ) return false;
+
+		$value = strtolower( trim( (string)$value ) );
 		if( in_array( $value, ["false", 'no', 'off', '0'] ) ) return false;
 		if( in_array( $value, ["true", 'yes', 'on', '1'] ) ) return true;
 
