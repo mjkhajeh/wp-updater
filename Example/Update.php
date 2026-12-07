@@ -1,7 +1,7 @@
 <?php
 namespace TheProduct\Updates;
 
-use MJ\Updater\WPUpdater;
+use MJ\WPUpdater;
 
 class Update extends WPUpdater {
 	public static string $TYPE = 'theme';
@@ -24,4 +24,4 @@ class Update extends WPUpdater {
 		];
 	}
 }
-Update::run();
+add_action( 'init', [Update::class, 'run'] );

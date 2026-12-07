@@ -21,7 +21,7 @@ Composer's autoloader must be included by your plugin or theme.
 ## Configure the updater
 
 Create a class extending `MJ\WPUpdater`, set the required product and
-option values, and call `run()` while loading your plugin or theme. Keep option
+option values, and call `run()` while loading your plugin or theme in `init` action hook. Keep option
 names unique to your product.
 
 ```php
