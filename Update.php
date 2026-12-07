@@ -75,7 +75,7 @@ abstract class WPUpdater {
 		if( $lock_time > 0 ) {
 			delete_option( static::$UPDATE_LOCK_OPTION );
 		}
-		if( !add_option( static::$UPDATE_LOCK_OPTION, time(), '', false ) ) {
+		if( !update_option( static::$UPDATE_LOCK_OPTION, time(), false ) ) {
 			return;
 		}
 
@@ -117,7 +117,7 @@ abstract class WPUpdater {
 		if( $lock_time > 0 ) {
 			delete_option( static::$UPDATE_LOCK_OPTION );
 		}
-		if( !add_option( static::$UPDATE_LOCK_OPTION, time(), '', false ) ) {
+		if( !update_option( static::$UPDATE_LOCK_OPTION, time(), false ) ) {
 			static::schedule_update_event( $next_version, $fresh_install, 60 );
 			return;
 		}
