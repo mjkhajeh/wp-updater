@@ -41,7 +41,7 @@ abstract class WPUpdater {
 	private static $cached_update_response;
 
 	public static function run() {
-		static::execute();
+		add_action( static::get_update_cron_hook(), [static::class, 'run_scheduled_update'], 10, 2 );
 		add_action( 'admin_enqueue_scripts', [static::class, 'enqueue'] );
 		add_filter( 'pre_set_site_transient_update_themes', [static::class, 'theme_update_checker'], 998 );
 		add_filter( 'pre_set_site_transient_update_plugins', [static::class, 'plugin_update_checker'], 998 );
@@ -49,6 +49,7 @@ abstract class WPUpdater {
 		add_filter( 'plugins_api', [static::class, 'plugins_api'], 10, 3 );
 		add_action( 'upgrader_process_complete', [static::class, 'after_update'], 999, 2 );
 		add_action( 'switch_theme', [static::class, 'after_theme_switch'], 999, 2 );
+		static::execute();
 	}
 
 	public static function texts() {
@@ -66,6 +67,11 @@ abstract class WPUpdater {
 		$fresh_install = $last_updated_version === '';
 		if( !$fresh_install && !version_compare( static::$VERSION, $last_updated_version, '>' ) ) {
 			return;
+		}
+
+		$stored_fresh_install = get_option( static::get_cron_state_option(), null );
+		if( $stored_fresh_install !== null ) {
+			$fresh_install = (bool)$stored_fresh_install;
 		}
 
 		$lock_time = (int)get_option( static::$UPDATE_LOCK_OPTION, 0 );
@@ -86,20 +92,153 @@ abstract class WPUpdater {
 		}
 	}
 
+	public static function run_scheduled_update( $scheduled_version, $fresh_install ) {
+		if( !is_scalar( $scheduled_version ) ) {
+			return;
+		}
+
+		$last_updated_version = get_option( static::$LAST_UPDATE_OPTION, '' );
+		$pending_updates = static::get_pending_updates( $last_updated_version );
+		if( $pending_updates === false ) {
+			return;
+		}
+
+		$fresh_install = (bool)get_option( static::get_cron_state_option(), $fresh_install );
+		if( empty( $pending_updates ) ) {
+			update_option( static::$LAST_UPDATE_OPTION, static::$VERSION, true );
+			delete_option( static::get_cron_state_option() );
+			return;
+		}
+
+		$next_version = key( $pending_updates );
+		if( (string)$scheduled_version !== (string)$next_version ) {
+			return;
+		}
+
+		$lock_time = (int)get_option( static::$UPDATE_LOCK_OPTION, 0 );
+		if( $lock_time > time() - 300 ) {
+			static::schedule_update_event( $next_version, $fresh_install, 60 );
+			return;
+		}
+		if( $lock_time > 0 ) {
+			delete_option( static::$UPDATE_LOCK_OPTION );
+		}
+		if( !add_option( static::$UPDATE_LOCK_OPTION, time(), '', false ) ) {
+			static::schedule_update_event( $next_version, $fresh_install, 60 );
+			return;
+		}
+
+		$completed = false;
+		try {
+			static::run_update_file( $next_version, $pending_updates[$next_version], $fresh_install );
+			update_option( static::$LAST_UPDATE_OPTION, $next_version, true );
+			$completed = true;
+		} catch( \Throwable $throwable ) {
+			error_log(
+				sprintf(
+					'Sheyda updater failed at version %s: %s',
+					$next_version,
+					$throwable->getMessage()
+				)
+			);
+		} finally {
+			delete_option( static::$UPDATE_LOCK_OPTION );
+		}
+
+		if( !$completed ) {
+			return;
+		}
+
+		$pending_updates = static::get_pending_updates( $next_version );
+		if( $pending_updates === false ) {
+			return;
+		}
+
+		if( empty( $pending_updates ) ) {
+			update_option( static::$LAST_UPDATE_OPTION, static::$VERSION, true );
+			delete_option( static::get_cron_state_option() );
+		} elseif( $fresh_install ) {
+			update_option( static::get_cron_state_option(), true, false );
+		} else {
+			delete_option( static::get_cron_state_option() );
+		}
+	}
+
 	private static function run_updates( $last_updated_version, $fresh_install ) {
-		if( $fresh_install ) {
+		$pending_updates = static::get_pending_updates( $last_updated_version );
+		if( $pending_updates === false ) {
+			return;
+		}
+
+		foreach( $pending_updates as $version => $filename ) {
+			try {
+				$class = static::get_update_handler( $version, $filename );
+				$run_at_install = property_exists( $class, 'run_at_install' ) && !empty( $class::$run_at_install );
+				if( $fresh_install && !$run_at_install ) {
+					update_option( static::$LAST_UPDATE_OPTION, $version, true );
+					continue;
+				}
+
+				$run_in_cron = property_exists( $class, 'run_in_cron' ) && !empty( $class::$run_in_cron );
+				if( $run_in_cron ) {
+					update_option( static::get_cron_state_option(), $fresh_install, false );
+					static::schedule_update_event( $version, $fresh_install );
+					return;
+				}
+
+				static::run_update_file( $version, $filename, $fresh_install );
+				update_option( static::$LAST_UPDATE_OPTION, $version, true );
+			} catch( \Throwable $throwable ) {
+				error_log(
+					sprintf(
+						'Sheyda updater failed at version %s: %s',
+						$version,
+						$throwable->getMessage()
+					)
+				);
+				return;
+			}
+		}
+
+		update_option( static::$LAST_UPDATE_OPTION, static::$VERSION, true );
+		delete_option( static::get_cron_state_option() );
+	}
+
+	private static function run_update_file( $version, $filename, $fresh_install ) {
+		$class = static::get_update_handler( $version, $filename );
+
+		$run_at_install = property_exists( $class, 'run_at_install' ) && !empty( $class::$run_at_install );
+		if( !$fresh_install || $run_at_install ) {
+			$class::update();
+		}
+	}
+
+	private static function get_update_handler( $version, $filename ) {
+		$version_filename = str_replace( '.', '_', $version );
+		$class = static::$UPDATE_CLASS . $version_filename;
+
+		require_once( $filename );
+		if( !class_exists( $class, false ) || !is_callable( [$class, 'update'] ) ) {
+			throw new \RuntimeException( sprintf( 'Invalid update handler: %s', $class ) );
+		}
+
+		return $class;
+	}
+
+	private static function get_pending_updates( $last_updated_version ) {
+		if( $last_updated_version === '' ) {
 			$last_updated_version = '1.0.0.0';
 		}
 
 		if( !is_dir( static::$UPDATE_DIR ) || !is_readable( static::$UPDATE_DIR ) ) {
 			error_log( sprintf( 'Sheyda updater: update directory is not readable: %s', static::$UPDATE_DIR ) );
-			return;
+			return false;
 		}
 
 		$update_files = glob( static::$UPDATE_DIR . '/V*.php' );
 		if( $update_files === false ) {
 			error_log( 'Sheyda updater: failed to read update files.' );
-			return;
+			return false;
 		}
 
 		$versions = [];
@@ -119,36 +258,27 @@ abstract class WPUpdater {
 		}
 
 		uksort( $versions, 'version_compare' );
+		return $versions;
+	}
 
-		foreach( $versions as $version => $filename ) {
-			$version_filename = str_replace( '.', '_', $version );
-			$class = static::$UPDATE_CLASS . $version_filename;
-
-			try {
-				require_once( $filename );
-				if( !class_exists( $class, false ) || !is_callable( [$class, 'update'] ) ) {
-					throw new \RuntimeException( sprintf( 'Invalid update handler: %s', $class ) );
-				}
-
-				$run_at_install = property_exists( $class, 'run_at_install' ) && !empty( $class::$run_at_install );
-				if( !$fresh_install || $run_at_install ) {
-					$class::update();
-				}
-
-				update_option( static::$LAST_UPDATE_OPTION, $version, true );
-			} catch( \Throwable $throwable ) {
-				error_log(
-					sprintf(
-						'Sheyda updater failed at version %s: %s',
-						$version,
-						$throwable->getMessage()
-					)
-				);
-				return;
-			}
+	private static function schedule_update_event( $version, $fresh_install, $delay = 1 ) {
+		$hook = static::get_update_cron_hook();
+		$args = [$version, (bool)$fresh_install];
+		if( wp_next_scheduled( $hook, $args ) ) {
+			return;
 		}
 
-		update_option( static::$LAST_UPDATE_OPTION, static::$VERSION, true );
+		if( !wp_schedule_single_event( time() + $delay, $hook, $args ) && !wp_next_scheduled( $hook, $args ) ) {
+			error_log( sprintf( 'Sheyda updater: failed to schedule update event for version %s.', $version ) );
+		}
+	}
+
+	private static function get_update_cron_hook() {
+		return 'mj_updater_run_update_' . md5( static::$LAST_UPDATE_OPTION );
+	}
+
+	private static function get_cron_state_option() {
+		return static::$LAST_UPDATE_OPTION . '_cron_fresh_install';
 	}
 
 	public static function enqueue( $hook ) {

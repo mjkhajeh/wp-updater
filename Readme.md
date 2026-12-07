@@ -13,7 +13,7 @@ product version changes.
 ## Installation
 
 ```sh
-composer require mjkhajeh/updater
+composer require mjkhajeh/wp-updater
 ```
 
 Composer's autoloader must be included by your plugin or theme.
@@ -113,11 +113,19 @@ underscores. For example, `V1_3_0.php` is loaded as
 namespace Acme\MyPlugin\Updates;
 
 class V1_3_0 {
+	public static bool $run_in_cron = true;
+
 	public static function update(): void {
 		// Perform the migration for version 1.3.0.
 	}
 }
 ```
+
+Set `$run_in_cron` to `true` only for migrations that should run in a
+`wp_schedule_single_event()` callback. Other migration files continue to run
+synchronously. The cron callback runs only the marked migration; later
+migrations are handled by the normal updater on a subsequent request. WordPress
+must run WP-Cron for the marked migration to execute.
 
 Handlers run in version order when their version is newer than the last
 successfully recorded version and no newer than `$VERSION`. On a fresh
