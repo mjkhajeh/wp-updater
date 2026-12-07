@@ -159,8 +159,7 @@ safe to run only once, and increment `$VERSION` with each product release.
 
 ## Examples
 
-See [`Example/Update.php`](Example/Update.php) for a theme updater subclass and
-[`Example/V1_3_5_0.php`](Example/V1_3_5_0.php) for a migration-handler example.
+See [`Example/Update.php`](Example/Update.php) for a theme updater subclass.
 
 ## Other Documents
 - [Localization](Localization.md)
