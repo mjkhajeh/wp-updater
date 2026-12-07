@@ -109,23 +109,37 @@ abstract class WPUpdater {
 			return;
 		}
 
+		try {
+			$class = static::get_update_handler( $next_version, $pending_updates[$next_version] );
+			$cron_delay = static::get_cron_delay( $class );
+		} catch( \Throwable $throwable ) {
+			error_log(
+				sprintf(
+					'Sheyda updater failed at version %s: %s',
+					$next_version,
+					$throwable->getMessage()
+				)
+			);
+			return;
+		}
+
 		$lock_time = (int)get_option( static::$UPDATE_LOCK_OPTION, 0 );
 		if( $lock_time > time() - 300 ) {
-			static::schedule_update_event( $next_version, $fresh_install, 60 );
+			static::schedule_update_event( $next_version, $fresh_install, $cron_delay );
 			return;
 		}
 		if( $lock_time > 0 ) {
 			delete_option( static::$UPDATE_LOCK_OPTION );
 		}
 		if( !update_option( static::$UPDATE_LOCK_OPTION, time(), false ) ) {
-			static::schedule_update_event( $next_version, $fresh_install, 60 );
+			static::schedule_update_event( $next_version, $fresh_install, $cron_delay );
 			return;
 		}
 
 		$completed = false;
 		$retry = false;
 		try {
-			$update_completed = static::run_update_file( $next_version, $pending_updates[$next_version], $fresh_install );
+			$update_completed = static::run_update_file( $next_version, $pending_updates[$next_version], $fresh_install, $class );
 			if( $update_completed === false ) {
 				$retry = true;
 			} else {
@@ -146,7 +160,7 @@ abstract class WPUpdater {
 
 		if( !$completed ) {
 			if( $retry ) {
-				static::schedule_update_event( $next_version, $fresh_install, 60 );
+				static::schedule_update_event( $next_version, $fresh_install, $cron_delay );
 			}
 			return;
 		}
@@ -184,11 +198,11 @@ abstract class WPUpdater {
 				$run_in_cron = property_exists( $class, 'run_in_cron' ) && !empty( $class::$run_in_cron );
 				if( $run_in_cron ) {
 					update_option( static::get_cron_state_option(), $fresh_install, false );
-					static::schedule_update_event( $version, $fresh_install );
+					static::schedule_update_event( $version, $fresh_install, static::get_cron_delay( $class ) );
 					return;
 				}
 
-				static::run_update_file( $version, $filename, $fresh_install );
+				static::run_update_file( $version, $filename, $fresh_install, $class );
 				update_option( static::$LAST_UPDATE_OPTION, $version, true );
 			} catch( \Throwable $throwable ) {
 				error_log(
@@ -206,15 +220,17 @@ abstract class WPUpdater {
 		delete_option( static::get_cron_state_option() );
 	}
 
-	private static function run_update_file( $version, $filename, $fresh_install ) {
-		$class = static::get_update_handler( $version, $filename );
-
+	private static function run_update_file( $version, $filename, $fresh_install, $class ) {
 		$run_at_install = property_exists( $class, 'run_at_install' ) && !empty( $class::$run_at_install );
 		if( !$fresh_install || $run_at_install ) {
 			return $class::update();
 		}
 
 		return true;
+	}
+
+	private static function get_cron_delay( $class ) {
+		return property_exists( $class, 'cron_delay' ) ? $class::$cron_delay : 60;
 	}
 
 	private static function get_update_handler( $version, $filename ) {
@@ -265,7 +281,7 @@ abstract class WPUpdater {
 		return $versions;
 	}
 
-	private static function schedule_update_event( $version, $fresh_install, $delay = 1 ) {
+	private static function schedule_update_event( $version, $fresh_install, $delay ) {
 		$hook = static::get_update_cron_hook();
 		$args = [$version, (bool)$fresh_install];
 		if( wp_next_scheduled( $hook, $args ) ) {

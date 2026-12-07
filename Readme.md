@@ -129,6 +129,7 @@ namespace Acme\MyPlugin\Updates;
 
 class V1_3_0 {
 	public static bool $run_in_cron = true;
+	public static int $cron_delay = 60;
 
 	public static function update(): bool {
 		// Return false while the migration needs more work.
@@ -145,9 +146,10 @@ throwing an exception. The cron callback runs only the marked migration; later
 migrations are handled by the normal updater on a subsequent request. WordPress
 must run WP-Cron for the marked migration to execute. A cron migration can
 return `false` to indicate that it is not complete yet; the updater leaves its
-version pending and retries it after 60 seconds. Return `true` when complete.
-For backward compatibility, a handler that returns nothing is treated as
-complete.
+version pending and retries it after `$cron_delay` seconds (60 by default).
+Set `public static int $cron_delay` in the migration handler to customize the
+initial delay and retry interval. Return `true` when complete. For backward
+compatibility, a handler that returns nothing is treated as complete.
 
 Handlers run in version order when their version is newer than the last
 successfully recorded version and no newer than `$VERSION`. On a fresh
