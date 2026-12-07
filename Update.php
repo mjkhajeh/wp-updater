@@ -15,14 +15,9 @@ abstract class WPUpdater {
 	public static string $PLUGIN_FILE = '';
 
 	// If you want to override the hosts:
-	public static array $HOSTS = [
-		[
-			'url'		=> 'https://sheydateam.ir/api/sheyda/v2/product/check_version?product=%NAME%&version=%VERSION%', // Required
-			'method'	=> 'GET', // Optional - GET | POST
-		],
-	];
+	public static array $HOSTS = [];
 
-	public static string $CHANGELOG_URL_TEMPLATE = "https://sheydateam.ir/?changelog=%NAME%";
+	public static string $CHANGELOG_URL_TEMPLATE = "";
 
 	// Settings
 	public static $request_args = [
