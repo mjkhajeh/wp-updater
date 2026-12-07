@@ -1,0 +1,20 @@
+{
+    "name": "mjkhajeh/wp-updater",
+    "description": "A lightweight WordPress library for checking plugin and theme updates from a configurable endpoint and running versioned migrations when products are updated.",
+    "type": "library",
+    "license": "MIT",
+    "autoload": {
+        "classmap": [
+            "Update.php"
+        ]
+    },
+    "authors": [
+        {
+            "name": "MohammadJafar Khajeh",
+            "email": "mjkhajehg@gmail.com"
+        }
+    ],
+    "require": {
+        "php": ">=7.4"
+    }
+}
