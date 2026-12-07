@@ -123,10 +123,15 @@ abstract class WPUpdater {
 		}
 
 		$completed = false;
+		$retry = false;
 		try {
-			static::run_update_file( $next_version, $pending_updates[$next_version], $fresh_install );
-			update_option( static::$LAST_UPDATE_OPTION, $next_version, true );
-			$completed = true;
+			$update_completed = static::run_update_file( $next_version, $pending_updates[$next_version], $fresh_install );
+			if( $update_completed === false ) {
+				$retry = true;
+			} else {
+				update_option( static::$LAST_UPDATE_OPTION, $next_version, true );
+				$completed = true;
+			}
 		} catch( \Throwable $throwable ) {
 			error_log(
 				sprintf(
@@ -140,6 +145,9 @@ abstract class WPUpdater {
 		}
 
 		if( !$completed ) {
+			if( $retry ) {
+				static::schedule_update_event( $next_version, $fresh_install, 60 );
+			}
 			return;
 		}
 
@@ -203,8 +211,10 @@ abstract class WPUpdater {
 
 		$run_at_install = property_exists( $class, 'run_at_install' ) && !empty( $class::$run_at_install );
 		if( !$fresh_install || $run_at_install ) {
-			$class::update();
+			return $class::update();
 		}
+
+		return true;
 	}
 
 	private static function get_update_handler( $version, $filename ) {

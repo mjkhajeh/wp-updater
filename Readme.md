@@ -108,6 +108,21 @@ underscores. For example, `V1_3_0.php` is loaded as
 `Acme\MyPlugin\Updates\V1_3_0` when `$UPDATE_CLASS` is
 `Acme\MyPlugin\Updates\V`. Implement a static `update()` method:
 
+For a normal synchronous migration, omit `$run_in_cron`:
+
+```php
+<?php
+namespace Acme\MyPlugin\Updates;
+
+class V1_2_0 {
+	public static function update(): void {
+		// Perform the migration for version 1.2.0.
+	}
+}
+```
+
+For a migration that should run through WP-Cron, set `$run_in_cron`:
+
 ```php
 <?php
 namespace Acme\MyPlugin\Updates;
@@ -115,17 +130,24 @@ namespace Acme\MyPlugin\Updates;
 class V1_3_0 {
 	public static bool $run_in_cron = true;
 
-	public static function update(): void {
-		// Perform the migration for version 1.3.0.
+	public static function update(): bool {
+		// Return false while the migration needs more work.
+		// Return true once the migration is complete.
+		return true;
 	}
 }
 ```
 
 Set `$run_in_cron` to `true` only for migrations that should run in a
 `wp_schedule_single_event()` callback. Other migration files continue to run
-synchronously. The cron callback runs only the marked migration; later
+synchronously and are considered complete when `update()` returns without
+throwing an exception. The cron callback runs only the marked migration; later
 migrations are handled by the normal updater on a subsequent request. WordPress
-must run WP-Cron for the marked migration to execute.
+must run WP-Cron for the marked migration to execute. A cron migration can
+return `false` to indicate that it is not complete yet; the updater leaves its
+version pending and retries it after 60 seconds. Return `true` when complete.
+For backward compatibility, a handler that returns nothing is treated as
+complete.
 
 Handlers run in version order when their version is newer than the last
 successfully recorded version and no newer than `$VERSION`. On a fresh
